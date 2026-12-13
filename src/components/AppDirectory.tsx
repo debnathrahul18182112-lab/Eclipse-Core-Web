@@ -3,21 +3,27 @@ import {
   Bell,
   ChevronRight,
   ExternalLink,
+  ImageDown,
   Plus,
   Search,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import {useMemo, useState} from 'react';
 import {createEmptyAppProfile, HIKARI_DECK_LIVE_URL} from '../data/defaultApps';
 import type {AppControlProfile} from '../types/control';
+import {AppIcon} from './AppIcon';
 
 interface AppDirectoryProps {
   apps: AppControlProfile[];
   selectedAppId: string;
   owner: string;
   modifiedAppIds: Set<string>;
+  detectingIcons: boolean;
+  detectProgress: string;
   onSelectApp: (appId: string) => void;
   onAddApp: (profile: AppControlProfile) => void;
+  onAutoDetectIcons: () => void;
 }
 
 export function AppDirectory({
@@ -25,8 +31,11 @@ export function AppDirectory({
   selectedAppId,
   owner,
   modifiedAppIds,
+  detectingIcons,
+  detectProgress,
   onSelectApp,
   onAddApp,
+  onAutoDetectIcons,
 }: AppDirectoryProps) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'active_alerts' | 'modified'>('all');
@@ -36,12 +45,18 @@ export function AppDirectory({
   const [newName, setNewName] = useState('');
   const [newSourceRepo, setNewSourceRepo] = useState('');
   const [newReleaseRepo, setNewReleaseRepo] = useState('');
+  const [newIconUrl, setNewIconUrl] = useState('');
   const [formError, setFormError] = useState('');
 
   const filteredApps = useMemo(() => {
     const q = query.trim().toLowerCase();
     return apps.filter((app) => {
-      if (filter === 'active_alerts' && !app.maintenanceMode && !app.notice.enabled) {
+      if (
+        filter === 'active_alerts' &&
+        !app.maintenanceMode &&
+        !app.notice.enabled &&
+        !app.minVersionCode
+      ) {
         return false;
       }
       if (filter === 'modified' && !modifiedAppIds.has(app.id)) {
@@ -94,6 +109,7 @@ export function AppDirectory({
       newName.trim(),
       newSourceRepo.trim(),
       newReleaseRepo.trim() || newSourceRepo.trim(),
+      newIconUrl.trim(),
     );
     onAddApp(profile);
     setShowAddModal(false);
@@ -101,6 +117,7 @@ export function AppDirectory({
     setNewName('');
     setNewSourceRepo('');
     setNewReleaseRepo('');
+    setNewIconUrl('');
   };
 
   return (
@@ -122,7 +139,16 @@ export function AppDirectory({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={detectingIcons}
+            onClick={onAutoDetectIcons}
+            className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-cyan-400/25 bg-cyan-500/10 hover:bg-cyan-500/20 text-xs sm:text-sm font-medium text-cyan-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <ImageDown className="w-4 h-4 shrink-0" />
+            <span>{detectingIcons ? detectProgress || 'Detecting...' : 'Auto-Detect Icons'}</span>
+          </button>
           <a
             href={HIKARI_DECK_LIVE_URL}
             target="_blank"
@@ -221,20 +247,21 @@ export function AppDirectory({
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="w-2.5 h-2.5 rounded-sm shrink-0"
-                        style={{backgroundColor: accentHex}}
-                        aria-hidden="true"
-                      />
+                  <div className="flex items-center gap-3 min-w-0">
+                    <AppIcon
+                      name={app.name}
+                      iconUrl={app.iconUrl}
+                      accentHex={accentHex}
+                      size="md"
+                    />
+                    <div className="min-w-0">
                       <h2 className="text-base font-semibold text-zinc-100 truncate">
                         {app.name}
                       </h2>
+                      <p className="mt-0.5 font-mono text-xs text-zinc-500 truncate">
+                        {app.id} · {owner}/{app.sourceRepo}
+                      </p>
                     </div>
-                    <p className="mt-1 font-mono text-xs text-zinc-500 truncate">
-                      {app.id} · {owner}/{app.sourceRepo}
-                    </p>
                   </div>
                   <ChevronRight className="w-4 h-4 text-zinc-500 group-hover:text-zinc-200 group-hover:translate-x-0.5 transition-all shrink-0 mt-1" />
                 </div>
@@ -256,6 +283,16 @@ export function AppDirectory({
                       <span className="inline-flex items-center gap-1 text-cyan-300 font-medium">
                         <Bell className="w-3 h-3 shrink-0" />
                         Notice active
+                      </span>
+                    </>
+                  )}
+
+                  {app.minVersionCode !== null && (
+                    <>
+                      <span className="text-zinc-700" aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 text-rose-300 font-mono-tabular font-medium">
+                        <ShieldAlert className="w-3 h-3 shrink-0" />
+                        Min v{app.minVersionCode}
                       </span>
                     </>
                   )}
@@ -369,6 +406,20 @@ export function AppDirectory({
                     className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950 border border-white/10 px-3.5 font-mono text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-violet-400 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="new-icon-url" className="block text-xs font-medium text-zinc-300">
+                  Icon URL <span className="text-zinc-500 font-normal">(optional, auto-detected if blank)</span>
+                </label>
+                <input
+                  id="new-icon-url"
+                  type="url"
+                  placeholder="https://raw.githubusercontent.com/..."
+                  value={newIconUrl}
+                  onChange={(e) => setNewIconUrl(e.target.value)}
+                  className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950 border border-white/10 px-3.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-violet-400 focus:outline-none"
+                />
               </div>
 
               {formError && <p className="text-xs text-rose-300">{formError}</p>}

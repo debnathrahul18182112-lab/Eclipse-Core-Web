@@ -11,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {useState} from 'react';
-import {DEFAULT_GITHUB_SETTINGS, HIKARI_DECK_LIVE_URL} from '../data/defaultApps';
+import {APP_VERSION, DEFAULT_GITHUB_SETTINGS, HIKARI_DECK_LIVE_URL} from '../data/defaultApps';
 import {buildRawConfigUrl, verifyGitHubToken} from '../services/github';
 import type {GitHubSettings, VaultState} from '../types/control';
 import {PWAInstallButton} from './PWAInstallButton';
@@ -393,7 +393,7 @@ export function SettingsPanel({
           <div>
             <h2 className="text-base font-semibold text-zinc-100">PWA & Device Session</h2>
             <p className="mt-1 text-xs text-zinc-400">
-              Install Eclipse Core to your home screen, open HikariDeck, or lock this session.
+              Eclipse Core <span className="font-mono-tabular text-zinc-300">v{APP_VERSION}</span> · Install to your home screen, open HikariDeck, or lock this session.
             </p>
           </div>
 

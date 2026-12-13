@@ -24,8 +24,11 @@ export interface AppControlProfile {
   name: string;
   sourceRepo: string;
   releaseRepo: string;
+  iconUrl: string;
   maintenanceMode: boolean;
   maintenanceMessage: string;
+  minVersionCode: number | null;
+  updateUrl: string;
   notice: NoticeConfig;
   featureFlags: Record<string, boolean>;
   variables: Record<string, string>;
@@ -84,9 +87,22 @@ export interface WorkflowRunItem {
   name: string;
   status: string;
   conclusion: string | null;
+  commitMessage: string;
   htmlUrl: string;
   createdAt: string;
   headBranch: string;
+}
+
+export interface RepoTextFile {
+  path: string;
+  content: string;
+  sha: string;
+  htmlUrl?: string;
+}
+
+export interface GradleVersionInfo {
+  versionCode: number | null;
+  versionName: string;
 }
 
 export type MainTab = 'apps' | 'editor' | 'json' | 'settings';

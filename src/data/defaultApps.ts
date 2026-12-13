@@ -1,5 +1,6 @@
 import type {AppControlProfile, AppsConfigSchema, GitHubSettings} from '../types/control';
 
+export const APP_VERSION = '1.1.0';
 export const HIKARI_DECK_LIVE_URL = 'https://debnathrahul18182112-lab.github.io/Hikari-Deck/';
 
 export const COMMIT_MESSAGE_UPDATE = 'Update remote config from Eclipse Core';
@@ -26,8 +27,11 @@ export const DEFAULT_APP_PROFILES: AppControlProfile[] = [
     name: 'AKARI',
     sourceRepo: 'AKARI',
     releaseRepo: 'AKARI-RELEASE',
+    iconUrl: '',
     maintenanceMode: false,
     maintenanceMessage: 'AKARI services are undergoing scheduled maintenance. Please check back shortly.',
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: 'AKARI Update Available',
@@ -52,8 +56,11 @@ export const DEFAULT_APP_PROFILES: AppControlProfile[] = [
     name: 'AuraPlay',
     sourceRepo: 'AURA-PLAY',
     releaseRepo: 'AURA-PLAY-RELEASE',
+    iconUrl: '',
     maintenanceMode: false,
     maintenanceMessage: 'AuraPlay media relays are currently under maintenance.',
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: 'AuraPlay Notice',
@@ -77,8 +84,11 @@ export const DEFAULT_APP_PROFILES: AppControlProfile[] = [
     name: 'KomaTrack',
     sourceRepo: 'KomaTrack',
     releaseRepo: 'KomaTrack',
+    iconUrl: '',
     maintenanceMode: false,
     maintenanceMessage: 'KomaTrack sync is temporarily paused for maintenance.',
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: 'KomaTrack Sync',
@@ -102,8 +112,11 @@ export const DEFAULT_APP_PROFILES: AppControlProfile[] = [
     name: 'Yomi (KomaVault)',
     sourceRepo: 'KomaVault',
     releaseRepo: 'KomaVault',
+    iconUrl: '',
     maintenanceMode: false,
     maintenanceMessage: 'Yomi catalog resolvers are temporarily offline for maintenance.',
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: 'Yomi Reader Update',
@@ -127,8 +140,11 @@ export const DEFAULT_APP_PROFILES: AppControlProfile[] = [
     name: 'Kana (KomaTL)',
     sourceRepo: 'KomaTL',
     releaseRepo: 'KomaTL',
+    iconUrl: '',
     maintenanceMode: false,
     maintenanceMessage: 'Kana translation endpoints are currently under maintenance.',
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: 'Translation Engine Notice',
@@ -152,8 +168,11 @@ export const DEFAULT_APP_PROFILES: AppControlProfile[] = [
     name: 'HyperShield',
     sourceRepo: 'HyperShield',
     releaseRepo: 'HyperShield',
+    iconUrl: '',
     maintenanceMode: false,
     maintenanceMessage: 'HyperShield protection definitions are being updated.',
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: 'Security Definitions Updated',
@@ -177,8 +196,11 @@ export const DEFAULT_APP_PROFILES: AppControlProfile[] = [
     name: 'SecretNote',
     sourceRepo: 'Secret-Note',
     releaseRepo: 'Secret-Note',
+    iconUrl: '',
     maintenanceMode: false,
     maintenanceMessage: 'SecretNote vault services are temporarily under maintenance.',
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: 'Vault Backup Reminder',
@@ -202,8 +224,11 @@ export const DEFAULT_APP_PROFILES: AppControlProfile[] = [
     name: 'C Studio',
     sourceRepo: 'C-compiler-',
     releaseRepo: 'C-compiler-',
+    iconUrl: '',
     maintenanceMode: false,
     maintenanceMessage: 'C Studio remote toolchain resources are temporarily unavailable.',
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: 'Toolchain Notice',
@@ -242,14 +267,18 @@ export function createEmptyAppProfile(
   name: string,
   sourceRepo: string,
   releaseRepo: string,
+  iconUrl: string = '',
 ): AppControlProfile {
   return {
     id,
     name,
     sourceRepo,
     releaseRepo: releaseRepo || sourceRepo,
+    iconUrl,
     maintenanceMode: false,
     maintenanceMessage: `${name} is undergoing scheduled maintenance. Please check back shortly.`,
+    minVersionCode: null,
+    updateUrl: '',
     notice: {
       enabled: false,
       title: '',
@@ -299,6 +328,11 @@ export function normalizeAppsConfig(raw: unknown): AppsConfigSchema {
         ? item.notice.severity
         : 'info';
 
+    const parsedMinVersion =
+      typeof item.minVersionCode === 'number' && Number.isFinite(item.minVersionCode) && item.minVersionCode > 0
+        ? Math.floor(item.minVersionCode)
+        : null;
+
     const featureFlags: Record<string, boolean> = {};
     if (item.featureFlags && typeof item.featureFlags === 'object') {
       for (const [fk, fv] of Object.entries(item.featureFlags)) {
@@ -331,9 +365,12 @@ export function normalizeAppsConfig(raw: unknown): AppsConfigSchema {
       name,
       sourceRepo,
       releaseRepo,
+      iconUrl: typeof item.iconUrl === 'string' ? item.iconUrl.trim() : '',
       maintenanceMode: Boolean(item.maintenanceMode),
       maintenanceMessage:
         typeof item.maintenanceMessage === 'string' ? item.maintenanceMessage : '',
+      minVersionCode: parsedMinVersion,
+      updateUrl: typeof item.updateUrl === 'string' ? item.updateUrl.trim() : '',
       notice: {
         enabled: Boolean(item.notice?.enabled),
         title: typeof item.notice?.title === 'string' ? item.notice.title : '',
@@ -347,7 +384,6 @@ export function normalizeAppsConfig(raw: unknown): AppsConfigSchema {
     };
   }
 
-  // Ensure if remote JSON had empty apps object, seed defaults
   if (Object.keys(normalizedApps).length === 0) {
     return fallback;
   }

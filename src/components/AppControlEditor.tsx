@@ -1,11 +1,14 @@
 import {
   ChevronLeft,
+  ImageDown,
   Pencil,
   Trash2,
   X,
 } from 'lucide-react';
 import {useState} from 'react';
+import {detectAppIconUrl} from '../services/github';
 import type {AppControlProfile, EditorSection} from '../types/control';
+import {AppIcon} from './AppIcon';
 import {FeatureFlagsSection} from './editor/FeatureFlagsSection';
 import {LabsModulesSection} from './editor/LabsModulesSection';
 import {ReleasesActionsSection} from './editor/ReleasesActionsSection';
@@ -30,7 +33,7 @@ const SECTIONS: Array<{id: EditorSection; label: string}> = [
   {id: 'flags', label: 'Feature Flags'},
   {id: 'variables', label: 'Variables'},
   {id: 'labs', label: 'Labs Modules'},
-  {id: 'releases', label: 'Releases & Actions'},
+  {id: 'releases', label: 'Releases & CI'},
 ];
 
 export function AppControlEditor({
@@ -51,14 +54,45 @@ export function AppControlEditor({
   const [editName, setEditName] = useState(app.name);
   const [editSourceRepo, setEditSourceRepo] = useState(app.sourceRepo);
   const [editReleaseRepo, setEditReleaseRepo] = useState(app.releaseRepo);
+  const [editIconUrl, setEditIconUrl] = useState(app.iconUrl);
+  const [detectingOne, setDetectingOne] = useState(false);
+  const [detectNote, setDetectNote] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const accentHex = /^#[0-9a-fA-F]{6}$/.test(app.variables.primary_accent || '')
+    ? app.variables.primary_accent
+    : '#8B5CF6';
 
   const openEditModal = () => {
     setEditName(app.name);
     setEditSourceRepo(app.sourceRepo);
     setEditReleaseRepo(app.releaseRepo);
+    setEditIconUrl(app.iconUrl);
+    setDetectNote('');
     setConfirmDelete(false);
     setShowEditProfile(true);
+  };
+
+  const handleDetectSingleIcon = async () => {
+    const repoToScan = editSourceRepo.trim() || app.sourceRepo;
+    if (!repoToScan) return;
+    setDetectingOne(true);
+    setDetectNote('');
+    try {
+      const found = await detectAppIconUrl(owner, repoToScan, token);
+      if (found) {
+        setEditIconUrl(found);
+        setDetectNote('Detected highest-resolution icon from repository.');
+      } else {
+        setDetectNote('No launcher icon or logo PNG/WebP found in this repository.');
+      }
+    } catch (err) {
+      setDetectNote(
+        err instanceof Error ? err.message : 'Unable to scan repository tree for icon.',
+      );
+    } finally {
+      setDetectingOne(false);
+    }
   };
 
   const handleSaveProfile = (e: React.FormEvent) => {
@@ -69,6 +103,7 @@ export function AppControlEditor({
       name: editName.trim(),
       sourceRepo: editSourceRepo.trim(),
       releaseRepo: editReleaseRepo.trim() || editSourceRepo.trim(),
+      iconUrl: editIconUrl.trim(),
     });
     setShowEditProfile(false);
   };
@@ -82,7 +117,7 @@ export function AppControlEditor({
     <div className="space-y-5">
       {/* Top App Context Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5 min-w-0">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onBackToApps}
@@ -91,6 +126,8 @@ export function AppControlEditor({
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
+
+          <AppIcon name={app.name} iconUrl={app.iconUrl} accentHex={accentHex} size="lg" />
 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -204,6 +241,30 @@ export function AppControlEditor({
             </div>
 
             <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">
+              <div className="flex items-center gap-3 pb-3 border-b border-white/[0.06]">
+                <AppIcon
+                  name={editName || app.name}
+                  iconUrl={editIconUrl}
+                  accentHex={accentHex}
+                  size="lg"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-zinc-200">App Icon Preview</p>
+                  <p className="text-xs text-zinc-500 truncate">
+                    {editIconUrl.trim() ? 'Loaded from Icon URL' : 'Using default vector fallback'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={detectingOne}
+                  onClick={() => void handleDetectSingleIcon()}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-cyan-500/12 border border-cyan-400/30 hover:bg-cyan-500/20 text-xs font-medium text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <ImageDown className="w-3.5 h-3.5" />
+                  <span>{detectingOne ? 'Scanning...' : 'Auto-Detect'}</span>
+                </button>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-zinc-300">Display Name</label>
                 <input
@@ -213,23 +274,38 @@ export function AppControlEditor({
                   className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950 border border-white/10 px-3.5 text-sm text-zinc-100 focus:border-violet-400 focus:outline-none"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-300">Source Repo</label>
-                <input
-                  type="text"
-                  value={editSourceRepo}
-                  onChange={(e) => setEditSourceRepo(e.target.value)}
-                  className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950 border border-white/10 px-3.5 font-mono text-sm text-zinc-100 focus:border-violet-400 focus:outline-none"
-                />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300">Source Repo</label>
+                  <input
+                    type="text"
+                    value={editSourceRepo}
+                    onChange={(e) => setEditSourceRepo(e.target.value)}
+                    className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950 border border-white/10 px-3.5 font-mono text-sm text-zinc-100 focus:border-violet-400 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300">Release Repo</label>
+                  <input
+                    type="text"
+                    value={editReleaseRepo}
+                    onChange={(e) => setEditReleaseRepo(e.target.value)}
+                    className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950 border border-white/10 px-3.5 font-mono text-sm text-zinc-100 focus:border-violet-400 focus:outline-none"
+                  />
+                </div>
               </div>
+
               <div>
-                <label className="block text-xs font-medium text-zinc-300">Release Repo</label>
+                <label className="block text-xs font-medium text-zinc-300">Icon URL</label>
                 <input
-                  type="text"
-                  value={editReleaseRepo}
-                  onChange={(e) => setEditReleaseRepo(e.target.value)}
-                  className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950 border border-white/10 px-3.5 font-mono text-sm text-zinc-100 focus:border-violet-400 focus:outline-none"
+                  type="url"
+                  value={editIconUrl}
+                  onChange={(e) => setEditIconUrl(e.target.value)}
+                  placeholder="https://raw.githubusercontent.com/..."
+                  className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950 border border-white/10 px-3.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-violet-400 focus:outline-none"
                 />
+                {detectNote && <p className="mt-1.5 text-xs text-cyan-300">{detectNote}</p>}
               </div>
 
               <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between gap-3">

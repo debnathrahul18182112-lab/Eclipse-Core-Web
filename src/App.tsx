@@ -13,9 +13,10 @@ import {
   Sliders,
   X,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AppControlEditor} from './components/AppControlEditor';
 import {AppDirectory} from './components/AppDirectory';
+import {AppIcon} from './components/AppIcon';
 import {BrandMark} from './components/BrandMark';
 import {LockScreen} from './components/LockScreen';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
@@ -29,6 +30,7 @@ import {
 import {
   buildRawConfigUrl,
   commitAppsConfig,
+  detectAppIconUrl,
   fetchOrCreateAppsConfig,
   GitHubApiError,
   verifyGitHubToken,
@@ -70,7 +72,6 @@ export default function App() {
   const [settings, setSettings] = useState<GitHubSettings>(() => loadGitHubSettings());
   const [githubLogin, setGithubLogin] = useState<string | null>(null);
 
-  // Remote baseline vs local editable draft
   const [remoteConfig, setRemoteConfig] = useState<AppsConfigSchema>(() => {
     const cached = loadCachedConfig();
     return cached.config || createDefaultAppsConfig();
@@ -86,8 +87,11 @@ export default function App() {
 
   const [syncing, setSyncing] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [detectingIcons, setDetectingIcons] = useState(false);
+  const [detectProgress, setDetectProgress] = useState('');
   const [toast, setToast] = useState<ToastState | null>(null);
   const [copiedRawUrl, setCopiedRawUrl] = useState(false);
+  const hasAutoDetectedRef = useRef(false);
 
   const rawConfigUrl = useMemo(() => buildRawConfigUrl(settings), [settings]);
 
@@ -119,10 +123,84 @@ export default function App() {
     [remoteConfig, draftConfig],
   );
 
-  // Persist local draft cache for offline resilience
   useEffect(() => {
     saveCachedConfig(draftConfig, fileSha);
   }, [draftConfig, fileSha]);
+
+  const runIconAutoDetection = useCallback(
+    async (
+      sourceConfig: AppsConfigSchema,
+      activeOwner: string,
+      activeToken: string,
+      options: {onlyBlank: boolean; silent: boolean},
+    ) => {
+      const profiles = Object.values(sourceConfig.apps);
+      const targets = options.onlyBlank
+        ? profiles.filter((p) => !p.iconUrl.trim())
+        : profiles;
+
+      if (targets.length === 0) {
+        if (!options.silent) {
+          setToast({
+            type: 'info',
+            title: 'Icons Already Configured',
+            detail: 'All app profiles already have an icon URL set.',
+          });
+        }
+        return;
+      }
+
+      setDetectingIcons(true);
+      setDetectProgress(`Scanning 0/${targets.length}...`);
+
+      const updates: Record<string, string> = {};
+      let completed = 0;
+
+      for (const app of targets) {
+        try {
+          const detectedUrl = await detectAppIconUrl(activeOwner, app.sourceRepo, activeToken);
+          if (detectedUrl) {
+            updates[app.id] = detectedUrl;
+          }
+        } catch {
+          // Ignore individual repo lookup errors so remaining repos still succeed
+        }
+        completed += 1;
+        setDetectProgress(`Scanning ${completed}/${targets.length}...`);
+      }
+
+      const detectedCount = Object.keys(updates).length;
+      if (detectedCount > 0) {
+        setDraftConfig((prev) => {
+          const nextApps = {...prev.apps};
+          for (const [id, url] of Object.entries(updates)) {
+            if (nextApps[id]) {
+              nextApps[id] = {...nextApps[id], iconUrl: url};
+            }
+          }
+          return {...prev, apps: nextApps};
+        });
+      }
+
+      setDetectingIcons(false);
+      setDetectProgress('');
+
+      if (!options.silent) {
+        setToast({
+          type: detectedCount > 0 ? 'success' : 'info',
+          title:
+            detectedCount > 0
+              ? `Detected ${detectedCount} Original App ${detectedCount === 1 ? 'Icon' : 'Icons'}`
+              : 'No New Icons Found',
+          detail:
+            detectedCount > 0
+              ? 'Updated icon URLs in your local draft. Tap Publish Live Changes to save them to GitHub.'
+              : 'No matching ic_launcher or logo PNG/WebP files were found across scanned repos.',
+        });
+      }
+    },
+    [],
+  );
 
   const syncFromGitHub = useCallback(
     async (overrideSettings?: GitHubSettings, overrideToken?: string) => {
@@ -158,6 +236,15 @@ export default function App() {
             rawUrl: buildRawConfigUrl(targetSettings),
           });
         }
+
+        // Automatically detect icons for any apps with blank iconUrl once per session
+        if (!hasAutoDetectedRef.current) {
+          hasAutoDetectedRef.current = true;
+          void runIconAutoDetection(result.config, targetSettings.owner, activeToken, {
+            onlyBlank: true,
+            silent: true,
+          });
+        }
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Unable to fetch remote config from GitHub.';
@@ -170,7 +257,7 @@ export default function App() {
         setSyncing(false);
       }
     },
-    [settings, vault?.token],
+    [settings, vault?.token, runIconAutoDetection],
   );
 
   const handleUnlock = (nextVault: VaultState) => {
@@ -179,6 +266,12 @@ export default function App() {
     setUnlocked(true);
     if (!nextVault.sandboxMode && nextVault.token.trim()) {
       void syncFromGitHub(settings, nextVault.token);
+    } else if (!hasAutoDetectedRef.current) {
+      hasAutoDetectedRef.current = true;
+      void runIconAutoDetection(draftConfig, settings.owner, nextVault.token, {
+        onlyBlank: true,
+        silent: true,
+      });
     }
   };
 
@@ -188,6 +281,7 @@ export default function App() {
     setUnlocked(false);
     setGithubLogin(null);
     setFileSha(null);
+    hasAutoDetectedRef.current = false;
   };
 
   const handleSaveSettings = (nextSettings: GitHubSettings) => {
@@ -223,6 +317,25 @@ export default function App() {
     }));
     setSelectedAppId(profile.id);
     setActiveTab('editor');
+
+    if (!profile.iconUrl.trim()) {
+      void detectAppIconUrl(settings.owner, profile.sourceRepo, vault?.token || '')
+        .then((url) => {
+          if (!url) return;
+          setDraftConfig((prev) => {
+            const current = prev.apps[profile.id];
+            if (!current || current.iconUrl.trim()) return prev;
+            return {
+              ...prev,
+              apps: {
+                ...prev.apps,
+                [profile.id]: {...current, iconUrl: url},
+              },
+            };
+          });
+        })
+        .catch(() => {});
+    }
   };
 
   const handleDeleteApp = (appId: string) => {
@@ -239,6 +352,14 @@ export default function App() {
       setSelectedAppId(remaining[0].id);
     }
     setActiveTab('apps');
+  };
+
+  const handleAutoDetectAllIcons = () => {
+    const hasBlank = appList.some((a) => !a.iconUrl.trim());
+    void runIconAutoDetection(draftConfig, settings.owner, vault?.token || '', {
+      onlyBlank: hasBlank,
+      silent: false,
+    });
   };
 
   const handlePublishLive = async () => {
@@ -392,6 +513,10 @@ export default function App() {
             {appList.map((app) => {
               const isCurrent = activeTab === 'editor' && selectedApp?.id === app.id;
               const isModified = modifiedAppIds.has(app.id);
+              const accentHex = /^#[0-9a-fA-F]{6}$/.test(app.variables.primary_accent || '')
+                ? app.variables.primary_accent
+                : '#8B5CF6';
+
               return (
                 <button
                   key={app.id}
@@ -400,13 +525,21 @@ export default function App() {
                     setSelectedAppId(app.id);
                     setActiveTab('editor');
                   }}
-                  className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left text-xs font-medium transition-colors cursor-pointer ${
+                  className={`w-full min-h-[42px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left text-xs font-medium transition-colors cursor-pointer ${
                     isCurrent
                       ? 'bg-white/[0.08] text-zinc-100'
                       : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
                   }`}
                 >
-                  <span className="truncate">{app.name}</span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <AppIcon
+                      name={app.name}
+                      iconUrl={app.iconUrl}
+                      accentHex={accentHex}
+                      size="sm"
+                    />
+                    <span className="truncate">{app.name}</span>
+                  </span>
                   <span className="font-mono text-[11px] shrink-0">
                     {app.maintenanceMode ? (
                       <span className="text-amber-300">Maint</span>
@@ -437,9 +570,8 @@ export default function App() {
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-[272px]">
-        {/* Sticky Top App Bar (Mobile <= 52px, Desktop 64px) */}
+        {/* Sticky Top App Bar */}
         <header className="sticky top-0 z-30 h-[52px] lg:h-16 glass-bar border-b border-white/[0.08] px-4 lg:px-8 flex items-center justify-between gap-3">
-          {/* Left: Brand on mobile / Breadcrumb context on desktop */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -465,7 +597,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Sync + Mobile Sticky Publish CTA + Lock */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -483,7 +614,6 @@ export default function App() {
               <span className="hidden lg:inline">{syncing ? 'Syncing...' : 'Sync GitHub'}</span>
             </button>
 
-            {/* Mobile Sticky Publish Button (keeps mobile sticky total <= 110px) */}
             <button
               type="button"
               disabled={publishing}
@@ -515,7 +645,7 @@ export default function App() {
           </div>
         </header>
 
-        {/* Sandbox Notice Banner (inline inside scroll flow, never sticky) */}
+        {/* Sandbox Notice Banner */}
         {vault.sandboxMode && (
           <div className="px-4 lg:px-8 pt-4">
             <div className="max-w-5xl mx-auto rounded-xl border border-cyan-400/20 bg-cyan-500/[0.07] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -534,7 +664,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Toast Feedback (Commit Success with Copyable Raw URL / Errors) */}
+        {/* Toast Feedback */}
         {toast && (
           <div className="px-4 lg:px-8 pt-4">
             <div
@@ -631,11 +761,14 @@ export default function App() {
                 selectedAppId={selectedApp?.id || ''}
                 owner={settings.owner}
                 modifiedAppIds={modifiedAppIds}
+                detectingIcons={detectingIcons}
+                detectProgress={detectProgress}
                 onSelectApp={(id) => {
                   setSelectedAppId(id);
                   setActiveTab('editor');
                 }}
                 onAddApp={handleAddApp}
+                onAutoDetectIcons={handleAutoDetectAllIcons}
               />
             )}
 
@@ -715,7 +848,7 @@ export default function App() {
           </button>
         </div>
 
-        {/* Mobile Fixed Bottom Navigation Bar (58px tall) */}
+        {/* Mobile Fixed Bottom Navigation Bar */}
         <nav
           aria-label="Primary mobile navigation"
           className="lg:hidden fixed bottom-0 left-0 right-0 z-40 glass-bar border-t border-white/[0.08] pb-safe"
