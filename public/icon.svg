@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#1D1633" />
+      <stop offset="100%" stop-color="#09090B" />
+    </radialGradient>
+    <linearGradient id="corona" x1="18%" y1="15%" x2="85%" y2="88%">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="55%" stop-color="#8B5CF6" />
+      <stop offset="100%" stop-color="#6366F1" />
+    </linearGradient>
+    <radialGradient id="coreShadow" cx="58%" cy="56%" r="54%">
+      <stop offset="0%" stop-color="#09090B" />
+      <stop offset="82%" stop-color="#09090B" />
+      <stop offset="100%" stop-color="#18181B" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
+  <circle cx="256" cy="256" r="168" stroke="url(#corona)" stroke-width="18" stroke-opacity="0.28" />
+  <circle cx="256" cy="256" r="134" fill="url(#corona)" />
+  <circle cx="286" cy="276" r="118" fill="url(#coreShadow)" />
+  <circle cx="174" cy="184" r="10" fill="#22D3EE" />
+</svg>

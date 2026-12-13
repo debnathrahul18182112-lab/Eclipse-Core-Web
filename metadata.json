@@ -1,0 +1,6 @@
+{
+  "name": "Eclipse Core",
+  "description": "Mobile-first GitHub-powered Developer Control Center PWA for managing remote app configs, feature flags, dynamic WebView labs modules, and GitHub Actions releases.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
