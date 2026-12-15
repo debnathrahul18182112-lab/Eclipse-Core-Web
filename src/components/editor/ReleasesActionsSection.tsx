@@ -17,6 +17,7 @@ import {HIKARI_DECK_LIVE_URL} from '../../data/defaultApps';
 import {
   buildRepoUrl,
   commitRepoTextFile,
+  fetchAndroidGradleFile,
   fetchLatestReleaseWithFallback,
   fetchRepoTextFile,
   fetchRepoWorkflowsAndRuns,
@@ -116,7 +117,7 @@ export function ReleasesActionsSection({
       setBumpLoadError('');
       try {
         const [gradle, remoteJson] = await Promise.all([
-          fetchRepoTextFile(owner, app.sourceRepo, 'app/build.gradle.kts', branchToUse, token),
+          fetchAndroidGradleFile(owner, app.sourceRepo, branchToUse, token),
           fetchRepoTextFile(owner, app.sourceRepo, 'remote.json', branchToUse, token),
         ]);
 
@@ -148,7 +149,7 @@ export function ReleasesActionsSection({
         setBumpLoadError(
           err instanceof Error
             ? err.message
-            : 'Unable to read app/build.gradle.kts or remote.json.',
+            : 'Unable to read app/build.gradle(.kts) or remote.json.',
         );
       } finally {
         setBumpLoading(false);
@@ -259,7 +260,7 @@ export function ReleasesActionsSection({
     if (!gradleFile) {
       setReleaseBanner({
         type: 'error',
-        text: 'app/build.gradle.kts was not found in this source repository.',
+        text: 'Neither app/build.gradle.kts nor app/build.gradle was found in this source repository.',
       });
       return;
     }
@@ -276,6 +277,7 @@ export function ReleasesActionsSection({
     }
 
     const targetBranch = dispatchRef.trim() || 'main';
+    const gradlePath = gradleFile.path || 'app/build.gradle.kts';
     setCommittingRelease(true);
     try {
       const updatedGradle = patchGradleVersions(gradleFile.content, parsedCode, trimmedName);
@@ -283,12 +285,13 @@ export function ReleasesActionsSection({
         versionCode: parsedCode,
         versionName: trimmedName,
         releaseNotes,
+        previousVersionName: currentGradleVersion?.versionName,
       });
 
       const gradleCommit = await commitRepoTextFile(
         owner,
         app.sourceRepo,
-        'app/build.gradle.kts',
+        gradlePath,
         updatedGradle,
         targetBranch,
         gradleFile.sha,
@@ -327,7 +330,7 @@ export function ReleasesActionsSection({
 
       setReleaseBanner({
         type: 'success',
-        text: `Committed v${trimmedName} (code ${parsedCode}) to app/build.gradle.kts and remote.json on ${targetBranch}. CI build will trigger automatically.`,
+        text: `Committed v${trimmedName} (code ${parsedCode}) to ${gradlePath} and remote.json on ${targetBranch}. Versioned APK/download URLs updated automatically.`,
       });
 
       setTimeout(() => {
@@ -413,12 +416,14 @@ export function ReleasesActionsSection({
               1-Tap Version Bump & Release Publisher
             </h2>
             <p className="mt-1 text-xs text-zinc-400">
-              Reads <span className="font-mono text-zinc-300">app/build.gradle.kts</span> and{' '}
-              <span className="font-mono text-zinc-300">remote.json</span> from{' '}
+              Reads{' '}
+              <span className="font-mono text-zinc-300">
+                {gradleFile?.path || 'app/build.gradle.kts / app/build.gradle'}
+              </span>{' '}
+              and <span className="font-mono text-zinc-300">remote.json</span> from{' '}
               <span className="font-mono text-zinc-300">{app.sourceRepo}</span>. Updates only{' '}
-              <span className="font-mono text-zinc-300">versionCode</span> and{' '}
-              <span className="font-mono text-zinc-300">versionName</span> without altering signing
-              or plugins.
+              <span className="font-mono text-zinc-300">versionCode</span>,{' '}
+              <span className="font-mono text-zinc-300">versionName</span>, and versioned APK tags.
             </p>
           </div>
           {currentGradleVersion && (
@@ -460,7 +465,8 @@ export function ReleasesActionsSection({
         ) : !gradleFile ? (
           <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
             <span>
-              No <span className="font-mono text-zinc-300">app/build.gradle.kts</span> found on{' '}
+              Neither <span className="font-mono text-zinc-300">app/build.gradle.kts</span> nor{' '}
+              <span className="font-mono text-zinc-300">app/build.gradle</span> was found on{' '}
               <span className="font-mono text-zinc-300">{dispatchRef}</span> in {app.sourceRepo}.
             </span>
             {!token.trim() && (

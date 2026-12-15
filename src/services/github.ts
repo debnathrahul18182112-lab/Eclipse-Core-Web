@@ -394,43 +394,302 @@ export async function detectAppIconUrl(
 }
 
 /**
- * Safely parse versionCode and versionName from app/build.gradle.kts (or build.gradle).
+ * Fetches app/build.gradle.kts first; if 404, automatically falls back to app/build.gradle.
+ */
+export async function fetchAndroidGradleFile(
+  owner: string,
+  repo: string,
+  branch: string,
+  token: string,
+): Promise<RepoTextFile | null> {
+  const ktsFile = await fetchRepoTextFile(owner, repo, 'app/build.gradle.kts', branch, token);
+  if (ktsFile) {
+    return ktsFile;
+  }
+  return fetchRepoTextFile(owner, repo, 'app/build.gradle', branch, token);
+}
+
+interface TextSpanMatch {
+  value: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Returns the index of an inline // comment outside of single/double quotes, or line.length.
+ */
+function findInlineCommentIndex(line: string): number {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    const prev = i > 0 ? line[i - 1] : '';
+    if (ch === "'" && !inDouble && prev !== '\\') {
+      inSingle = !inSingle;
+    } else if (ch === '"' && !inSingle && prev !== '\\') {
+      inDouble = !inDouble;
+    } else if (ch === '/' && !inSingle && !inDouble && line[i + 1] === '/') {
+      return i;
+    }
+  }
+  return line.length;
+}
+
+function findVersionCodeSpanInSegment(segment: string): TextSpanMatch | null {
+  // 1. Direct literal: versionCode = 23 or versionCode 23 (optionally parenthesized)
+  const direct = segment.match(/^(\s*versionCode(?:\s*=\s*|\s+)\(?\s*)(\d+)\b/);
+  if (direct) {
+    const start = direct[1].length;
+    return {value: direct[2], start, end: start + direct[2].length};
+  }
+
+  // 2. Elvis (?: 23), ternary (: 23), or getOrElse(23) fallback expressions
+  const fallbackPatterns = [
+    /(?:\?:|(?<!\?):)\s*\(?\s*(\d+)\b/g,
+    /\bgetOrElse\s*\(\s*(\d+)\s*\)/g,
+    /\bdefaultValue\s*=\s*(\d+)\b/g,
+  ];
+  for (const re of fallbackPatterns) {
+    let lastMatch: RegExpExecArray | null = null;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(segment)) !== null) {
+      lastMatch = m;
+    }
+    if (lastMatch && lastMatch.index !== undefined) {
+      const value = lastMatch[1];
+      const offsetInMatch = lastMatch[0].lastIndexOf(value);
+      const start = lastMatch.index + offsetInMatch;
+      return {value, start, end: start + value.length};
+    }
+  }
+
+  // 3. Property expression fallback: pick last standalone integer literal after findProperty/property/getenv
+  if (/\b(?:findProperty|hasProperty|gradleProperty|property|getenv)\b/.test(segment)) {
+    const numRe = /\b(\d+)\b/g;
+    let lastMatch: RegExpExecArray | null = null;
+    let m: RegExpExecArray | null;
+    while ((m = numRe.exec(segment)) !== null) {
+      lastMatch = m;
+    }
+    if (lastMatch && lastMatch.index !== undefined) {
+      const value = lastMatch[1];
+      return {value, start: lastMatch.index, end: lastMatch.index + value.length};
+    }
+  }
+
+  return null;
+}
+
+function findVersionNameSpanInSegment(segment: string): TextSpanMatch | null {
+  // 1. Direct literal: versionName = "1.0.0", versionName "1.0.0", versionName '1.0.0'
+  const direct = segment.match(/^(\s*versionName(?:\s*=\s*|\s+)\(?\s*)(["'])([^"']+)(\2)/);
+  if (direct) {
+    const start = direct[1].length + direct[2].length;
+    return {value: direct[3], start, end: start + direct[3].length};
+  }
+
+  // 2. Elvis (?: "1.0.0" / ?: '1.0.0'), ternary (: '1.0.0'), or getOrElse("1.0.0")
+  const fallbackPatterns = [
+    /(?:\?:|(?<!\?):)\s*\(?\s*(["'])([^"']+)\1/g,
+    /\bgetOrElse\s*\(\s*(["'])([^"']+)\1\s*\)/g,
+    /\bdefaultValue\s*=\s*(["'])([^"']+)\1/g,
+  ];
+  for (const re of fallbackPatterns) {
+    let lastMatch: RegExpExecArray | null = null;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(segment)) !== null) {
+      lastMatch = m;
+    }
+    if (lastMatch && lastMatch.index !== undefined) {
+      const quote = lastMatch[1];
+      const value = lastMatch[2];
+      const quoted = `${quote}${value}${quote}`;
+      const offsetInMatch = lastMatch[0].lastIndexOf(quoted);
+      const start = lastMatch.index + offsetInMatch + 1;
+      return {value, start, end: start + value.length};
+    }
+  }
+
+  // 3. Property expression fallback: pick the last quoted string literal (after property key)
+  if (/\b(?:findProperty|hasProperty|gradleProperty|property|getenv)\b/.test(segment)) {
+    const quoteRe = /(["'])([^"']+)\1/g;
+    const matches: RegExpExecArray[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = quoteRe.exec(segment)) !== null) {
+      matches.push(m);
+    }
+    if (matches.length >= 2) {
+      const last = matches[matches.length - 1];
+      const start = last.index + 1;
+      return {value: last[2], start, end: start + last[2].length};
+    }
+  }
+
+  return null;
+}
+
+function locateGradleFieldSpan(
+  gradleText: string,
+  field: 'versionCode' | 'versionName',
+): TextSpanMatch | null {
+  const lineStartRe =
+    field === 'versionCode'
+      ? /^\s*versionCode(?:\s*=|\s+)/
+      : /^\s*versionName(?:\s*=|\s+)/;
+  const matcher =
+    field === 'versionCode' ? findVersionCodeSpanInSegment : findVersionNameSpanInSegment;
+
+  // Walk text preserving exact CRLF/LF offsets
+  let cursor = 0;
+  let inBlockComment = false;
+  const lines = gradleText.split(/(\r?\n)/);
+
+  for (let i = 0; i < lines.length; i += 2) {
+    const line = lines[i];
+    const sep = lines[i + 1] ?? '';
+    const lineOffset = cursor;
+    cursor += line.length + sep.length;
+
+    const trimmed = line.trim();
+    if (inBlockComment) {
+      if (trimmed.includes('*/')) {
+        inBlockComment = false;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('/*')) {
+      if (!trimmed.includes('*/')) {
+        inBlockComment = true;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+      continue;
+    }
+
+    if (!lineStartRe.test(line)) {
+      continue;
+    }
+
+    const codeOnly = line.slice(0, findInlineCommentIndex(line));
+    const singleLineMatch = matcher(codeOnly);
+    if (singleLineMatch) {
+      return {
+        value: singleLineMatch.value,
+        start: lineOffset + singleLineMatch.start,
+        end: lineOffset + singleLineMatch.end,
+      };
+    }
+
+    // Handle multi-line fallback expressions (up to 3 continuation lines)
+    let combined = line;
+    let combinedCursor = cursor;
+    for (let lookahead = 1; lookahead <= 3 && i + lookahead * 2 < lines.length; lookahead++) {
+      const prevSep = lines[i + (lookahead - 1) * 2 + 1] ?? '';
+      const nextLine = lines[i + lookahead * 2];
+      const nextCode = nextLine.slice(0, findInlineCommentIndex(nextLine));
+      combined += prevSep + nextCode;
+      const multiMatch = matcher(combined);
+      if (multiMatch) {
+        return {
+          value: multiMatch.value,
+          start: lineOffset + multiMatch.start,
+          end: lineOffset + multiMatch.end,
+        };
+      }
+      combinedCursor += nextLine.length + (lines[i + lookahead * 2 + 1] ?? '').length;
+    }
+    void combinedCursor;
+  }
+
+  return null;
+}
+
+/**
+ * Safely parse versionCode and versionName from app/build.gradle.kts or app/build.gradle,
+ * supporting Kotlin DSL, Groovy DSL (single/double quotes), and findProperty fallback expressions.
  */
 export function parseGradleVersions(gradleText: string): GradleVersionInfo {
-  const codeMatch = gradleText.match(/\bversionCode\s*=?\s*(\d+)/);
-  const nameMatch = gradleText.match(/\bversionName\s*=?\s*["']([^"']+)["']/);
+  const codeSpan = locateGradleFieldSpan(gradleText, 'versionCode');
+  const nameSpan = locateGradleFieldSpan(gradleText, 'versionName');
   return {
-    versionCode: codeMatch ? Number.parseInt(codeMatch[1], 10) : null,
-    versionName: nameMatch ? nameMatch[1] : '',
+    versionCode: codeSpan ? Number.parseInt(codeSpan.value, 10) : null,
+    versionName: nameSpan ? nameSpan.value : '',
   };
 }
 
 /**
- * Surgically updates ONLY versionCode and versionName in app/build.gradle.kts,
- * preserving signingConfigs, namespace, applicationId, plugins, and all other settings.
+ * Surgically updates ONLY versionCode and versionName in app/build.gradle.kts or app/build.gradle,
+ * preserving signingConfigs, namespace, applicationId, plugins, findProperty expressions, and quotes.
  */
 export function patchGradleVersions(
   gradleText: string,
   nextVersionCode: number,
   nextVersionName: string,
 ): string {
-  const codeRe = /(\bversionCode\s*=?\s*)(\d+)/;
-  const nameRe = /(\bversionName\s*=?\s*)(["'])([^"']*)(["'])/;
+  const codeSpan = locateGradleFieldSpan(gradleText, 'versionCode');
+  const nameSpan = locateGradleFieldSpan(gradleText, 'versionName');
 
-  if (!codeRe.test(gradleText)) {
-    throw new Error('Could not locate versionCode in app/build.gradle.kts.');
+  if (!codeSpan) {
+    throw new Error('Could not locate versionCode in Gradle build file.');
   }
-  if (!nameRe.test(gradleText)) {
-    throw new Error('Could not locate versionName in app/build.gradle.kts.');
+  if (!nameSpan) {
+    throw new Error('Could not locate versionName in Gradle build file.');
   }
 
-  return gradleText
-    .replace(codeRe, `$1${Math.floor(nextVersionCode)}`)
-    .replace(nameRe, `$1$2${nextVersionName}$4`);
+  // Apply replacements from end to start so earlier character offsets remain exact
+  const edits: Array<{start: number; end: number; replacement: string}> = [
+    {start: codeSpan.start, end: codeSpan.end, replacement: String(Math.floor(nextVersionCode))},
+    {start: nameSpan.start, end: nameSpan.end, replacement: nextVersionName.trim()},
+  ].sort((a, b) => b.start - a.start);
+
+  let result = gradleText;
+  for (const edit of edits) {
+    result = `${result.slice(0, edit.start)}${edit.replacement}${result.slice(edit.end)}`;
+  }
+  return result;
+}
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**
- * Updates remote.json while preserving existing keys.
+ * Replaces versioned release tags (e.g. v1.0.0 -> v1.1.0) inside apkUrl / downloadUrl
+ * so remote.json never points at a stale APK tag and causes an update loop.
+ */
+export function replaceVersionTagInUrl(
+  url: string,
+  previousVersionName: string | undefined,
+  nextVersionName: string,
+): string {
+  const nextClean = nextVersionName.trim().replace(/^v/i, '');
+  if (!url.trim() || !nextClean) return url;
+
+  let updated = url;
+  const prevClean = (previousVersionName || '').trim().replace(/^v/i, '');
+
+  // 1. Replace explicit previous version occurrences first (with or without v prefix)
+  if (prevClean && prevClean !== nextClean) {
+    const escapedPrev = escapeRegExp(prevClean);
+    const prevWithV = new RegExp(`([vV])${escapedPrev}(?=[/\\-_.]|$)`, 'g');
+    updated = updated.replace(prevWithV, `$1${nextClean}`);
+
+    const prevBare = new RegExp(`(?<=[/\\-_])${escapedPrev}(?=[/\\-_.]|$)`, 'g');
+    updated = updated.replace(prevBare, nextClean);
+  }
+
+  // 2. Catch any remaining standard versioned tags like /v1.2.3/ or -v1.2.3.apk
+  const genericTagRe =
+    /(?<=[/\-_])([vV])(\d+\.\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)(?=[/\-_]|(?:\.apk)|$)/g;
+  updated = updated.replace(genericTagRe, `$1${nextClean}`);
+
+  return updated;
+}
+
+/**
+ * Updates remote.json while preserving existing keys and refreshing versioned tags
+ * inside apkUrl and downloadUrl so clients never enter an update loop.
  */
 export function patchRemoteJson(
   existingText: string | null,
@@ -438,6 +697,7 @@ export function patchRemoteJson(
     versionCode: number;
     versionName: string;
     releaseNotes: string;
+    previousVersionName?: string;
   },
 ): string {
   let base: Record<string, unknown> = {};
@@ -452,13 +712,25 @@ export function patchRemoteJson(
     }
   }
 
+  const prevVersion =
+    params.previousVersionName?.trim() ||
+    (typeof base.versionName === 'string' ? base.versionName.trim() : '');
+  const trimmedNextVersion = params.versionName.trim();
+
   const next: Record<string, unknown> = {
     ...base,
     versionCode: Math.floor(params.versionCode),
-    versionName: params.versionName.trim(),
+    versionName: trimmedNextVersion,
     releaseNotes: params.releaseNotes.trim(),
     updatedAt: new Date().toISOString(),
   };
+
+  if (typeof base.apkUrl === 'string' && base.apkUrl.trim()) {
+    next.apkUrl = replaceVersionTagInUrl(base.apkUrl, prevVersion, trimmedNextVersion);
+  }
+  if (typeof base.downloadUrl === 'string' && base.downloadUrl.trim()) {
+    next.downloadUrl = replaceVersionTagInUrl(base.downloadUrl, prevVersion, trimmedNextVersion);
+  }
 
   return `${JSON.stringify(next, null, 2)}\n`;
 }
