@@ -273,7 +273,7 @@ export function LabsModulesSection({app, onChange}: LabsModulesSectionProps) {
                           type="url"
                           value={mod.content}
                           onChange={(e) => handleUpdateModule(index, {content: e.target.value})}
-                          placeholder="https://debnathrahul18182112-lab.github.io/..."
+                          placeholder="https://eclipse-lab-dev.github.io/..."
                           className="mt-1.5 w-full min-h-[44px] rounded-xl bg-zinc-950/90 border border-white/10 px-3.5 font-mono text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-violet-400 focus:outline-none"
                         />
                       ) : (

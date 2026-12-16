@@ -1,13 +1,13 @@
 import type {AppControlProfile, AppsConfigSchema, GitHubSettings} from '../types/control';
 
 export const APP_VERSION = '1.1.0';
-export const HIKARI_DECK_LIVE_URL = 'https://debnathrahul18182112-lab.github.io/Hikari-Deck/';
+export const HIKARI_DECK_LIVE_URL = 'https://eclipse-lab-dev.github.io/Hikari-Deck/';
 
 export const COMMIT_MESSAGE_UPDATE = 'Update remote config from Eclipse Core';
 export const COMMIT_MESSAGE_INIT = 'Initialize remote config from Eclipse Core';
 
 export const DEFAULT_GITHUB_SETTINGS: GitHubSettings = {
-  owner: 'debnathrahul18182112-lab',
+  owner: 'eclipse-lab-dev',
   controlRepo: 'Hikari-Deck',
   configPath: 'remote-control/apps-config.json',
   branch: 'main',

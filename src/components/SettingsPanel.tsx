@@ -391,9 +391,18 @@ export function SettingsPanel({
         {/* PWA & Device Security */}
         <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
           <div>
-            <h2 className="text-base font-semibold text-zinc-100">PWA & Device Session</h2>
+            <h2 className="text-base font-semibold text-zinc-100">About & Device Session</h2>
             <p className="mt-1 text-xs text-zinc-400">
-              Eclipse Core <span className="font-mono-tabular text-zinc-300">v{APP_VERSION}</span> · Install to your home screen, open HikariDeck, or lock this session.
+              Eclipse Core <span className="font-mono-tabular text-zinc-300">v{APP_VERSION}</span> · Built by{' '}
+              <a
+                href="https://github.com/eclipse-lab-dev"
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-cyan-300 hover:text-cyan-200 transition-colors"
+              >
+                @eclipse-lab-dev
+              </a>{' '}
+              · Install to your home screen, open HikariDeck, or lock this session.
             </p>
           </div>
 

@@ -33,16 +33,18 @@ export function clearVault(): void {
   localStorage.removeItem(KEY_CACHE_SHA);
 }
 
+const LEGACY_GITHUB_OWNER = 'debnathrahul18182112-lab';
+
 export function loadGitHubSettings(): GitHubSettings {
   try {
     const raw = localStorage.getItem(KEY_SETTINGS);
     if (!raw) return {...DEFAULT_GITHUB_SETTINGS};
     const parsed = JSON.parse(raw) as Partial<GitHubSettings>;
-    return {
-      owner:
-        typeof parsed.owner === 'string' && parsed.owner.trim()
-          ? parsed.owner.trim()
-          : DEFAULT_GITHUB_SETTINGS.owner,
+    const rawOwner = typeof parsed.owner === 'string' ? parsed.owner.trim() : '';
+    const migratedOwner =
+      !rawOwner || rawOwner === LEGACY_GITHUB_OWNER ? DEFAULT_GITHUB_SETTINGS.owner : rawOwner;
+    const next: GitHubSettings = {
+      owner: migratedOwner,
       controlRepo:
         typeof parsed.controlRepo === 'string' && parsed.controlRepo.trim()
           ? parsed.controlRepo.trim()
@@ -56,6 +58,10 @@ export function loadGitHubSettings(): GitHubSettings {
           ? parsed.branch.trim()
           : DEFAULT_GITHUB_SETTINGS.branch,
     };
+    if (rawOwner === LEGACY_GITHUB_OWNER) {
+      localStorage.setItem(KEY_SETTINGS, JSON.stringify(next));
+    }
+    return next;
   } catch {
     return {...DEFAULT_GITHUB_SETTINGS};
   }
@@ -70,7 +76,13 @@ export function loadCachedConfig(): {config: AppsConfigSchema | null; sha: strin
     const raw = localStorage.getItem(KEY_CACHE_CONFIG);
     const sha = localStorage.getItem(KEY_CACHE_SHA);
     if (!raw) return {config: null, sha};
-    return {config: normalizeAppsConfig(JSON.parse(raw)), sha};
+    const migratedRaw = raw.includes(LEGACY_GITHUB_OWNER)
+      ? raw.split(LEGACY_GITHUB_OWNER).join(DEFAULT_GITHUB_SETTINGS.owner)
+      : raw;
+    if (migratedRaw !== raw) {
+      localStorage.setItem(KEY_CACHE_CONFIG, migratedRaw);
+    }
+    return {config: normalizeAppsConfig(JSON.parse(migratedRaw)), sha};
   } catch {
     return {config: null, sha: null};
   }
